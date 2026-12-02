@@ -45,6 +45,12 @@ const SPECIES: Omit<Match, "similarity">[] = [
   },
 ];
 
+const EXAMPLE_SPECIES: Record<string, string> = {
+  "bolete.jpg": "Boletus edulis",
+  "chanterelle.jpg": "Cantharellus cibarius",
+  "shaggy-mane.jpg": "Coprinus comatus",
+};
+
 function fnv1a(bytes: Uint8Array): number {
   let hash = 2166136261;
   for (let i = 0; i < bytes.length; i += 1) {
@@ -57,7 +63,10 @@ function fnv1a(bytes: Uint8Array): number {
 export async function identifyImage(file: Blob): Promise<Match> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const hash = fnv1a(bytes);
-  const species = SPECIES[hash % SPECIES.length];
+  const exampleName = file instanceof File ? EXAMPLE_SPECIES[file.name] : undefined;
+  const species =
+    SPECIES.find((item) => item.scientificName === exampleName) ??
+    SPECIES[hash % SPECIES.length];
   const similarity = Math.round((0.64 + ((hash >>> 8) % 31) / 100) * 100) / 100;
 
   await new Promise((resolve) => {

@@ -9,6 +9,27 @@ import { identifyImage } from "@/lib/identify";
 import type { HistoryRecord, Match } from "@/lib/types";
 import { similarityPercent } from "@/lib/types";
 
+const examples = [
+  {
+    src: "/photos/bolete.jpg",
+    fileName: "bolete.jpg",
+    commonName: "Porcini",
+    scientificName: "Boletus edulis",
+  },
+  {
+    src: "/photos/chanterelle.jpg",
+    fileName: "chanterelle.jpg",
+    commonName: "Golden chanterelle",
+    scientificName: "Cantharellus cibarius",
+  },
+  {
+    src: "/photos/shaggy-mane.jpg",
+    fileName: "shaggy-mane.jpg",
+    commonName: "Shaggy mane",
+    scientificName: "Coprinus comatus",
+  },
+] as const;
+
 export function IdentifyView() {
   const [file, setFile] = useState<File | null>(null);
   const [match, setMatch] = useState<Match | null>(null);
@@ -17,6 +38,7 @@ export function IdentifyView() {
   const [flowError, setFlowError] = useState<string | null>(null);
   const [recent, setRecent] = useState<HistoryRecord[]>([]);
   const listGeneration = useRef(0);
+  const inFlight = useRef(false);
 
   const refreshRecent = useCallback(async () => {
     const gen = ++listGeneration.current;
@@ -68,23 +90,55 @@ export function IdentifyView() {
     setInvalidError("Please choose an image file (JPEG, PNG, or WebP).");
   }, []);
 
-  const handleIdentify = useCallback(async () => {
-    if (!file || loading) return;
-    setLoading(true);
-    setFlowError(null);
-    setMatch(null);
-    try {
-      const result = await identifyImage(file);
-      await saveIdentification(file, result);
-      setMatch(result);
-      await refreshRecent();
-    } catch (e) {
+  const identifyFile = useCallback(
+    async (next: File) => {
+      if (inFlight.current) return;
+      inFlight.current = true;
+      setFile(next);
+      setLoading(true);
+      setFlowError(null);
+      setInvalidError(null);
       setMatch(null);
-      setFlowError(e instanceof Error ? e.message : "Something went wrong.");
-    } finally {
-      setLoading(false);
-    }
-  }, [file, loading, refreshRecent]);
+      try {
+        const result = await identifyImage(next);
+        await saveIdentification(next, result);
+        setMatch(result);
+        await refreshRecent();
+      } catch (e) {
+        setMatch(null);
+        setFlowError(e instanceof Error ? e.message : "Something went wrong.");
+      } finally {
+        inFlight.current = false;
+        setLoading(false);
+      }
+    },
+    [refreshRecent],
+  );
+
+  const handleIdentify = useCallback(() => {
+    if (!file) return;
+    void identifyFile(file);
+  }, [file, identifyFile]);
+
+  const runExample = useCallback(
+    async (example: (typeof examples)[number]) => {
+      if (inFlight.current) return;
+      try {
+        const response = await fetch(example.src);
+        if (!response.ok) throw new Error("Could not open that example photo.");
+        const blob = await response.blob();
+        const next = new File([blob], example.fileName, {
+          type: blob.type || "image/jpeg",
+        });
+        await identifyFile(next);
+      } catch (e) {
+        setFlowError(
+          e instanceof Error ? e.message : "Could not open that example photo.",
+        );
+      }
+    },
+    [identifyFile],
+  );
 
   const hasHistory = recent.length > 0;
 
@@ -97,6 +151,15 @@ export function IdentifyView() {
         Upload one photo of a mushroom. You get the closest species and a
         similarity score.
       </p>
+
+      <div className="mt-6 overflow-hidden rounded-[8px] border border-line">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/photos/forest-floor.jpg"
+          alt="A brown mushroom among fallen leaves on a woodland floor"
+          className="h-[280px] w-full object-cover"
+        />
+      </div>
 
       <div
         className="mt-6 rounded-[8px] border border-line bg-surface p-5"
@@ -128,6 +191,35 @@ export function IdentifyView() {
           </p>
         )}
       </div>
+
+      <section className="mt-8">
+        <h2 className="text-lg font-semibold text-ink">Try an example</h2>
+        <ul className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+          {examples.map((example) => (
+            <li key={example.fileName}>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => void runExample(example)}
+                className="w-full cursor-pointer overflow-hidden rounded-[8px] border border-line bg-surface text-left transition-colors hover:border-forest/40 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={example.src}
+                  alt=""
+                  className="aspect-[4/3] w-full object-cover"
+                />
+                <span className="block px-3 pt-3 text-sm font-semibold text-ink">
+                  {example.commonName}
+                </span>
+                <span className="block px-3 pb-3 text-[13px] italic text-muted">
+                  {example.scientificName}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
 
       {hasHistory && (
         <section className="mt-10">
